@@ -1,3 +1,7 @@
+## 1.8.8
+
+- `groupSuccessiveItems` shows successive items of a day as one row, `dayRows` has the rows of each day and scroll positions follow it
+
 ## 1.8.7
 
 - `createScrollController()` lets the app give the history its own scroll controller (ex: smooth wheel scrolling)

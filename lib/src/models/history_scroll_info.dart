@@ -1,6 +1,7 @@
 /// ```dart
 /// (itemsToScroll * Dimensions.itemHeight) + (daysToScroll * headerHeight)
 /// ```
+/// items here are the shown rows, see [HistoryDayRows].
 class HistoryScrollInfo {
   final int indexOfSmallList;
   final int dayToHighLight;

@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
@@ -17,6 +18,7 @@ import 'enums.dart';
 import 'models/date_range.dart';
 import 'models/item_with_date.dart';
 
+part 'history_day_rows.dart';
 part 'history_days_repair.dart';
 
 /// Main Item gets stored inside main map, while Sub Item is used with most played maps.
@@ -44,8 +46,9 @@ mixin HistoryManager<T extends ItemWithDate, E> {
   double daysToSectionExtent(List<int> days);
 
   double dayToSectionExtent(int day, double itemExtent, double headerExtent) {
-    final tracksCount = historyMap.value[day]?.length ?? 0;
-    return headerExtent + (tracksCount * itemExtent);
+    final dayItems = historyMap.value[day];
+    final rowsCount = dayItems == null ? 0 : dayRows.countOf(day, dayItems);
+    return headerExtent + (rowsCount * itemExtent);
   }
 
   static DateTime daysSince1970ToDate(int days) {
@@ -127,6 +130,26 @@ mixin HistoryManager<T extends ItemWithDate, E> {
   late final ScrollController scrollController = createScrollController();
   late final highlightedItem = Rxn<HistoryScrollInfo>();
 
+  /// true shows successive items of a day as one row.
+  Rx<bool>? get groupSuccessiveItems => null;
+
+  HistoryDayRows<T> get dayRows => _dayRows;
+  late HistoryDayRows<T> _dayRows = _initDayRows();
+
+  HistoryDayRows<T> _initDayRows() {
+    groupSuccessiveItems?.addListener(_onGroupSuccessiveItemsChanged);
+    return _createDayRows();
+  }
+
+  HistoryDayRows<T> _createDayRows() => groupSuccessiveItems?.value == true ? _GroupedDayRows(this) : HistoryDayRows<T>();
+
+  void _onGroupSuccessiveItemsChanged() {
+    _dayRows._dispose();
+    _dayRows = _createDayRows();
+    highlightedItem.value = null; // -- its indices are for the old rows
+    historyMap.refresh();
+  }
+
   int? currentScrollPositionToDay(double itemExtent, double headerExtent, {double topPadding = 0.0}) {
     double? offsetPre = scrollController.positions.lastOrNull?.pixels;
     if (offsetPre == null || offsetPre <= 0) {
@@ -140,8 +163,8 @@ mixin HistoryManager<T extends ItemWithDate, E> {
       currentDay = e.key;
       offsetToCover += headerExtent;
       if (offsetToCover >= offsetPre) break;
-      final tracksCount = e.value.length;
-      offsetToCover += tracksCount * itemExtent;
+      final rowsCount = dayRows.countOf(e.key, e.value);
+      offsetToCover += rowsCount * itemExtent;
       if (offsetToCover >= offsetPre) break;
     }
     return currentDay;
@@ -156,15 +179,16 @@ mixin HistoryManager<T extends ItemWithDate, E> {
     int daysToScroll = 0;
     int itemsToScroll = 0;
 
-    for (final day in historyDays) {
-      if (day <= targetDay) break;
+    for (final e in historyMap.value.entries) {
+      if (e.key <= targetDay) break;
       daysToScroll++;
-      itemsToScroll += historyMap.value[day]?.length ?? 0;
+      itemsToScroll += dayRows.countOf(e.key, e.value);
     }
     daysToScroll += 1;
 
     final itemSmallList = historyMap.value[targetDay]!;
-    final indexOfSmallList = itemSmallList.indexWhere((element) => element.dateAddedMS == listenMS);
+    final itemIndex = itemSmallList.indexWhere((element) => element.dateAddedMS == listenMS);
+    final indexOfSmallList = dayRows.rowIndexOf(targetDay, itemSmallList, itemIndex);
     itemsToScroll += indexOfSmallList;
     itemsToScroll -= extraItemsOffset;
 
@@ -195,7 +219,7 @@ mixin HistoryManager<T extends ItemWithDate, E> {
     if (_isIdle) await _idleCompleter.future;
     final daysToSave = addTracksToHistoryOnly(tracks);
     updateMostPlayedPlaylist(tracks);
-    historyMap.refresh();
+    _dayRows._refreshAfterAddingItems(historyMap);
     await saveHistoryToStorage(daysToSave);
     return daysToSave;
   }

@@ -2,6 +2,7 @@
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:dart_extensions/dart_extensions.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -26,7 +27,15 @@ class _TestHistory with HistoryManager<_Listen, String> {
   final mostPlayedCustomIsStartOfDay = true.obs;
 
   @override
-  String mainItemToSubItem(_Listen item) => item.id;
+  final Rx<bool> groupSuccessiveItems = false.obs;
+
+  int subItemReads = 0;
+
+  @override
+  String mainItemToSubItem(_Listen item) {
+    subItemReads++;
+    return item.id;
+  }
 
   @override
   Map<String, dynamic> itemToJson(_Listen item) => item.toJson();
@@ -619,6 +628,169 @@ void main() {
         final day = date.millisecondsSinceEpoch.toDaysSince1970();
         expect(HistoryManager.daysSince1970ToDate(day), DateTime(date.year, date.month, date.day));
       }
+    });
+  });
+
+  group('day rows', () {
+    int at(int day, int minute) => _ms(2026, 3, day, 0, minute);
+    int dayKey(int day) => _dayOf(2026, 3, day);
+
+    Future<_TestHistory> loadedGroupedHistory() async {
+      final history = await _loadedHistory(dir);
+      history.groupSuccessiveItems.value = true;
+      return history;
+    }
+
+    void expectRowsMatchFreshCount(_TestHistory history, String reason) {
+      history.historyMap.value.forEach((day, dayItems) {
+        final expectedStarts = [
+          for (int i = 0; i < dayItems.length; i++)
+            if (i == 0 || dayItems[i].id != dayItems[i - 1].id) i,
+        ];
+        final rows = history.dayRows;
+        expect(rows.countOf(day, dayItems), expectedStarts.length, reason: reason);
+        for (int row = 0; row < expectedStarts.length; row++) {
+          final start = expectedStarts[row];
+          final end = row + 1 < expectedStarts.length ? expectedStarts[row + 1] : dayItems.length;
+          expect(rows.itemIndexOf(day, dayItems, row), start, reason: reason);
+          expect(rows.itemsCountOf(day, dayItems, row), end - start, reason: reason);
+          for (int i = start; i < end; i++) {
+            expect(rows.rowIndexOf(day, dayItems, i), row, reason: reason);
+          }
+        }
+        expect(rows.rowIndexOf(day, dayItems, -1), -1, reason: reason);
+      });
+    }
+
+    test('ungrouped rows are the items themselves', () async {
+      final history = await _loadedHistory(dir);
+      await history.addTracksToHistory(List.generate(5, (i) => _Listen('a', at(1, i))));
+      final day = dayKey(1);
+      final dayItems = history.historyMap.value[day]!;
+      final rows = history.dayRows;
+      expect(rows.countOf(day, dayItems), 5);
+      for (int i = 0; i < 5; i++) {
+        expect(rows.itemIndexOf(day, dayItems, i), i);
+        expect(rows.rowIndexOf(day, dayItems, i), i);
+        expect(rows.itemsCountOf(day, dayItems, i), 1);
+      }
+    });
+
+    test('successive listens of a day are one row showing the newest, other days stay apart', () async {
+      final history = await loadedGroupedHistory();
+      await history.addTracksToHistory([
+        _Listen('a', at(1, 10)),
+        _Listen('a', at(1, 20)),
+        _Listen('b', at(1, 30)),
+        _Listen('a', at(1, 40)),
+        _Listen('a', at(2, 10)),
+      ]);
+      final day = dayKey(1);
+      final dayItems = history.historyMap.value[day]!;
+      final rows = history.dayRows;
+      expect(rows.countOf(day, dayItems), 3);
+      final shown = List.generate(3, (row) => dayItems[rows.itemIndexOf(day, dayItems, row)].dateAddedMS);
+      expect(shown, [at(1, 40), at(1, 30), at(1, 20)]);
+      expect(List.generate(3, (row) => rows.itemsCountOf(day, dayItems, row)), [1, 1, 2]);
+      expect(rows.countOf(dayKey(2), history.historyMap.value[dayKey(2)]!), 1);
+    });
+
+    test('a new listen recounts its own day only, and nothing is recounted without changes', () async {
+      final history = await loadedGroupedHistory();
+      for (int day = 1; day <= 20; day++) {
+        await history.addTracksToHistory(List.generate(50, (i) => _Listen('${i ~/ 3}', at(day, i))));
+      }
+
+      int countReads() {
+        history.subItemReads = 0;
+        history.historyMap.value.forEach((day, dayItems) => history.dayRows.countOf(day, dayItems));
+        return history.subItemReads;
+      }
+
+      expect(countReads(), 20 * 50, reason: 'first use');
+      expect(countReads(), 0);
+      await history.addTracksToHistory([_Listen('x', at(7, 59))]);
+      expect(countReads(), 51);
+      expect(countReads(), 0);
+
+      await history.removeTracksFromHistory([_Listen('x', at(7, 59))]);
+      expect(countReads(), 20 * 50);
+    });
+
+    test('same length edits are noticed', () async {
+      final history = await loadedGroupedHistory();
+      await history.addTracksToHistory([_Listen('a', at(1, 10)), _Listen('b', at(1, 20)), _Listen('a', at(1, 30))]);
+      expectRowsMatchFreshCount(history, 'before');
+
+      await history.replaceTheseTracksInHistory((e) => e.id == 'b', (old) => _Listen('a', old.dateAddedMS));
+      expect(history.dayRows.countOf(dayKey(1), history.historyMap.value[dayKey(1)]!), 1);
+      expectRowsMatchFreshCount(history, 'replace');
+
+      await history.removeTracksFromHistory([_Listen('a', at(1, 20))]);
+      await history.addTracksToHistory([_Listen('c', at(1, 25))]);
+      expectRowsMatchFreshCount(history, 'removed then added');
+    });
+
+    test('random edits always match a fresh count', () async {
+      final random = Random(7);
+      final history = await loadedGroupedHistory();
+      _Listen randomListen() => _Listen('${random.nextInt(3)}', at(1 + random.nextInt(6), random.nextInt(59)));
+
+      for (int step = 0; step < 600; step++) {
+        final edit = random.nextInt(7);
+        final all = history.historyTracks.toList();
+        switch (edit) {
+          case 0 || 1:
+            await history.addTracksToHistory([randomListen()]);
+          case 2:
+            final listens = List.generate(5, (_) => randomListen());
+            await history.addTracksToHistoryImportPreventDuplicates(listens);
+          case 3:
+            if (all.isNotEmpty) await history.removeTracksFromHistory([all[random.nextInt(all.length)]]);
+          case 4:
+            final from = '${random.nextInt(3)}';
+            final to = '${random.nextInt(3)}';
+            final day = dayKey(1 + random.nextInt(6));
+            await history.replaceTheseTracksInHistory(
+              (e) => e.id == from && e.dateAddedMS.toDaysSince1970() == day,
+              (old) => _Listen(to, old.dateAddedMS),
+            );
+          case 5:
+            history.addTracksToHistoryOnly([randomListen()]);
+            expectRowsMatchFreshCount(history, 'added without a refresh, step $step');
+            history.historyMap.refresh();
+          case 6:
+            history.historyMap.value = _copyOfHistory(history.historyMap.value);
+        }
+        expectRowsMatchFreshCount(history, 'edit $edit, step $step');
+      }
+    });
+
+    test('switching the grouping refreshes the history, drops the highlight and stops the old rows from listening', () async {
+      final history = await _loadedHistory(dir);
+      await history.addTracksToHistory(List.generate(5, (i) => _Listen('a', at(1, i))));
+      final day = dayKey(1);
+      final dayItems = history.historyMap.value[day]!;
+      int refreshes = 0;
+      history.historyMap.addListener(() => refreshes++);
+
+      history.highlightedItem.value = history.getListenScrollPosition(listenMS: at(1, 2));
+      expect(history.highlightedItem.value!.indexOfSmallList, 2);
+      history.groupSuccessiveItems.value = true;
+      expect(refreshes, 1);
+      expect(history.highlightedItem.value, null);
+      final groupedRows = history.dayRows;
+      expect(groupedRows.countOf(day, dayItems), 1);
+      expect(history.getListenScrollPosition(listenMS: at(1, 2)).indexOfSmallList, 0);
+
+      history.groupSuccessiveItems.value = false;
+      expect(refreshes, 2);
+      expect(history.dayRows.countOf(day, dayItems), 5);
+
+      history.subItemReads = 0;
+      history.historyMap.refresh();
+      expect(groupedRows.countOf(day, dayItems), 1);
+      expect(history.subItemReads, 0, reason: 'the old rows kept their counts');
     });
   });
 }
