@@ -1,4 +1,10 @@
-## 1.8.8
+## 1.10.0
+
+- `HistoryItemsGrouping` (none / successive / sameDay)
+- `sameDay` shows all items of a day that share a sub item as one row
+- `itemsGrouping` replaces `groupSuccessiveItems`, 
+
+## 1.9.0
 
 - `groupSuccessiveItems` shows successive items of a day as one row, `dayRows` has the rows of each day and scroll positions follow it
 

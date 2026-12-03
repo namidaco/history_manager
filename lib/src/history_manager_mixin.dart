@@ -130,20 +130,27 @@ mixin HistoryManager<T extends ItemWithDate, E> {
   late final ScrollController scrollController = createScrollController();
   late final highlightedItem = Rxn<HistoryScrollInfo>();
 
-  /// true shows successive items of a day as one row.
-  Rx<bool>? get groupSuccessiveItems => null;
+  /// which items of a day are shown as one row.
+  Rx<HistoryItemsGrouping>? get itemsGrouping => null;
 
   HistoryDayRows<T> get dayRows => _dayRows;
   late HistoryDayRows<T> _dayRows = _initDayRows();
 
   HistoryDayRows<T> _initDayRows() {
-    groupSuccessiveItems?.addListener(_onGroupSuccessiveItemsChanged);
+    itemsGrouping?.addListener(_onItemsGroupingChanged);
     return _createDayRows();
   }
 
-  HistoryDayRows<T> _createDayRows() => groupSuccessiveItems?.value == true ? _GroupedDayRows(this) : HistoryDayRows<T>();
+  HistoryDayRows<T> _createDayRows() {
+    final grouping = itemsGrouping?.value;
+    return switch (grouping) {
+      null || HistoryItemsGrouping.none => HistoryDayRows<T>(),
+      HistoryItemsGrouping.successive => _SuccessiveDayRows(this),
+      HistoryItemsGrouping.sameDay => _SameDayRows(this),
+    };
+  }
 
-  void _onGroupSuccessiveItemsChanged() {
+  void _onItemsGroupingChanged() {
     _dayRows._dispose();
     _dayRows = _createDayRows();
     highlightedItem.value = null; // -- its indices are for the old rows

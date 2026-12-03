@@ -10,6 +10,12 @@ enum MostPlayedTimeRange {
   allTime,
 }
 
+enum HistoryItemsGrouping {
+  none,
+  successive,
+  sameDay,
+}
+
 enum TrackSource {
   local, // local listen
   youtube, // imported from yt takeout
