@@ -1,3 +1,7 @@
+## 1.10.1
+
+- `addDayRowsReplacedListener` gets the previous rows when the grouping changes, before the history refreshes
+
 ## 1.10.0
 
 - `HistoryItemsGrouping` (none / successive / sameDay)

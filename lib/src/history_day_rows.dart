@@ -187,3 +187,5 @@ class _GroupedDay<T> {
 
   _GroupedDay(this.items, this.itemsCount, this.rowsCount);
 }
+
+typedef HistoryDayRowsReplacedListener<T> = void Function(HistoryDayRows<T> previousRows);

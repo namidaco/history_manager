@@ -150,10 +150,20 @@ mixin HistoryManager<T extends ItemWithDate, E> {
     };
   }
 
+  final _dayRowsReplacedListeners = <HistoryDayRowsReplacedListener<T>>[];
+
+  /// called before the history refreshes with the new rows, ex: to keep the shown rows in place.
+  void addDayRowsReplacedListener(HistoryDayRowsReplacedListener<T> listener) => _dayRowsReplacedListeners.add(listener);
+  void removeDayRowsReplacedListener(HistoryDayRowsReplacedListener<T> listener) => _dayRowsReplacedListeners.remove(listener);
+
   void _onItemsGroupingChanged() {
-    _dayRows._dispose();
+    final previousRows = _dayRows;
+    previousRows._dispose();
     _dayRows = _createDayRows();
     highlightedItem.value = null; // -- its indices are for the old rows
+    for (final listener in _dayRowsReplacedListeners) {
+      listener(previousRows);
+    }
     historyMap.refresh();
   }
 

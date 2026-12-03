@@ -814,15 +814,27 @@ void main() {
       final dayItems = history.historyMap.value[day]!;
       int refreshes = 0;
       history.historyMap.addListener(() => refreshes++);
+      final previousRowsCounts = <int>[];
+      final refreshesWhenReplaced = <int>[];
+      void onDayRowsReplaced(HistoryDayRows<_Listen> previousRows) {
+        previousRowsCounts.add(previousRows.countOf(day, dayItems));
+        refreshesWhenReplaced.add(refreshes);
+      }
+
+      history.addDayRowsReplacedListener(onDayRowsReplaced);
 
       history.highlightedItem.value = history.getListenScrollPosition(listenMS: at(1, 2));
       expect(history.highlightedItem.value!.indexOfSmallList, 4);
       history.itemsGrouping.value = HistoryItemsGrouping.successive;
       expect(refreshes, 1);
+      expect(previousRowsCounts, [7]);
+      expect(refreshesWhenReplaced, [0], reason: 'listeners run before the refresh');
       expect(history.highlightedItem.value, null);
       final groupedRows = history.dayRows;
       expect(groupedRows.countOf(day, dayItems), 3);
       expect(history.getListenScrollPosition(listenMS: at(1, 2)).indexOfSmallList, 2);
+
+      history.removeDayRowsReplacedListener(onDayRowsReplaced);
 
       history.itemsGrouping.value = HistoryItemsGrouping.sameDay;
       expect(refreshes, 2);
